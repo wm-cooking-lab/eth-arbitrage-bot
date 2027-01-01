@@ -1,252 +1,117 @@
-# ETH Arbitrage Bot — Uniswap V2 / V3 & SushiSwap  
-### *High-Frequency On-Chain Arbitrage Engine (Node.js + Ethers v6 + PostgreSQL)*
+# ETH arbitrage bot
 
-Ce projet est un **bot MEV** complet, conçu pour détecter et exécuter des arbitrages entre plusieurs DEX Ethereum en temps réel.  
-Il combine :
+[![CI](https://github.com/wm-cooking-lab/eth-arbitrage-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/wm-cooking-lab/eth-arbitrage-bot/actions/workflows/ci.yml)
 
-- lecture on-chain ultrarapide (Uniswap V2, SushiSwap, Uniswap V3)  
-- détection automatique de spreads  
-- resimulation avant exécution  
-- exécution automatisée sur les routeurs V2/V3  
-- stockage PostgreSQL pour analyse historique  
-- architecture claire, modulaire et extensible  
+This bot reads token prices from Uniswap and SushiSwap at each Ethereum block and looks for price gaps. When it finds one, it simulates the full trade to check whether the gap is worth anything.
 
+It runs in **simulation mode by default**: it needs no wallet and sends no transaction. Prices and simulations can be saved to PostgreSQL and summarised with a Python script.
 
-## Fonctionnalités principales
+## What the data shows
 
-### Scan en temps réel des DEX
-À chaque nouveau bloc Ethereum, le bot interroge :
+I ran the bot in simulation mode on 120 Ethereum blocks, on the night of 31 December 2026. Trades were set to 50 USDC.
 
-- **Uniswap V2**
-- **SushiSwap V2**
-- **Uniswap V3** (pools 0.05% et 0.30%)
+| Pair | Median gap | Largest gap | Blocks where the gap exceeded the pool fees |
+|---|---|---|---|
+| USDC/WETH | 0.21% | 0.31% | 0% |
+| USDC/WBTC | 0.30% | 0.30% | 0% |
+| USDC/SHIB | 37.58% | 37.58% | 100% |
 
-Lecture du prix via :
-- V2 → `getReserves()`
-- V3 → `slot0()` + conversion du tick
+**The SHIB gap looks huge, but it is a false signal.** The pools hold less than 50 USDC each, so the trade moves the price against itself. Every simulation lost almost the full 50 USDC.
 
-### Calcul du prix spot
-Le bot calcule automatiquement :
+This is a sample of about 25 minutes. It shows why a displayed price is not enough, not that profitable gaps never happen.
 
-- le prix du base asset  
-- en gérant les décimales exactes  
-- pour les paires : USDC/WETH, USDC/WBTC, USDC/SHIB  
+## Quick start
 
+You need Node.js 20 or later.
 
-### Détection d’opportunités d’arbitrage
-Pour chaque DEX :
-
-```text
-spread = (sellPrice - buyPrice) / buyPrice
-```
-Les opportunités sont :
-
-- détectées automatiquement
-- loggées en base PostgreSQL
-- affichées en console
-
-### Resimulation avant exécution
-Pour éviter :
-
-- slippage
-- changements de prix
-- bots MEV concurrents
-- transactions non rentables
-
-Le bot utilise :
-
-- Uniswap V2 → getAmountsOut()
-- Uniswap V3 → quoteExactInputSingle()
-
-Si le spread recalculé ≥ GAP_ALERT → exécution automatique.
-
-### Exécution des swaps
-Le bot supporte :
-
-- Uniswap V2 Router
-```text
- swapExactTokensForTokens
-```
-- Uniswap V3 Router
-```text
-exactInputSingle
-```
-Avec :
-
-- calcul dynamique de amountOutMin
-- tolérance slippage configurable
-- exécution via un wallet EVM local
-
-### Base de données PostgreSQL
-Le bot enregistre :
-
-- tous les prix lus
-- les spreads détectés
-- les arbitrages analysés
-- les block numbers
-  
-Idéal pour analyse et optimisation.
-
-## Architecture du projet
-```text
-eth-arbitrage-bot/
-│
-├── src/
-│   ├── index.js
-│   │     ↳ Boucle principale du bot : lecture des prix, détection des spreads,
-│   │       stockage des données, appel à recheckAndExecute().
-│   │
-│   ├── config.js
-│   │     ↳ Centralise toute la configuration : provider RPC, wallet (signer),
-│   │       adresses des tokens, DEX supportés.
-│   │
-│   ├── fetchPrices.js
-│   │     ↳ Lecture des prix :
-│   │          • Uniswap V2 : getReserves()
-│   │          • Uniswap V3 : slot0(), tick, sqrtPriceX96 conversion
-│   │
-│   ├── diffPrice.js
-│   │     ↳ Compare les prix entre DEX et calcule les spreads.
-│   │
-│   ├── gas.js
-│   │     ↳ Resimulation du trade (anti-faux positifs) :
-│   │          • getAmountsOut() pour V2
-│   │          • quoteExactInputSingle() pour V3
-│   │       Exécution automatique des arbitrages.
-│   │
-│   ├── approve.js
-│   │     ↳ Script one-shot :
-│   │          Approve USDC, WETH, WBTC, SHIB
-│   │          sur Uniswap V2, SushiSwap et Uniswap V3.
-│   │
-│   ├── db.js
-│         ↳ Connexion à PostgreSQL.
-│           Stockage des :
-│             • prix
-│             • spreads
-│             • arbitrages détectés
-│
-├── package.json
-│     ↳ Dépendances du projet (ethers v6, pg, dotenv, etc.)  
-│
-├── package-lock.json
-│     ↳ Exige la version exacte des dépendances pour reproductibilité.
-│
-├── .env
-│     ↳ Variables sensibles **non commit** :
-│          RPC_URL
-│          PRIVATE_KEY
-│          DATABASE_URL
-│
-├── .env.example
-│     ↳ Modèle pour les autres utilisateurs 
-
-│
-├── .gitignore
-
-│
-└── README.md
-      ↳ Documentation complète du projet.
-```
-## Installation
-
-### 1. Cloner le repository
-```bash
-git clone https://github.com/<wm-cooking-lab>/eth-arbitrage-bot
+```sh
+git clone https://github.com/wm-cooking-lab/eth-arbitrage-bot.git
 cd eth-arbitrage-bot
+npm ci
+cp .env.example .env
+npm start
 ```
 
-### 2. Installer les dépendances
-```bash
-npm install
+The example settings use a free public Ethereum endpoint. Results are printed in the terminal until you add a database.
+
+### Save and analyse the results
+
+Create a PostgreSQL database and set `DATABASE_URL` in `.env`. Then run:
+
+```sh
+npm run db:init
+npm start
 ```
 
-## Configuration
-Créer un fichier .env à la racine du projet : 
-```bash
-RPC_URL=
-PRIVATE_KEY=
-DATABASE_URL=
+After a few blocks, stop the bot with Ctrl+C and run the analysis with Python 3.9 or later:
+
+```sh
+pip install -r analysis/requirements.txt
+DATABASE_URL=postgresql://user:password@localhost:5432/arbitrage python analysis/analyze.py
 ```
-Un fichier .env.example est fourni pour indiquer les variables attendues.
 
-## Lancement du bot
-Avant de lancer le bot pour la première fois, vous devez approuver l’accès de vos tokens aux routeurs Uniswap / SushiSwap : 
-```bash
-node src/approve.js
+## How it works
+
+```mermaid
+flowchart TD
+    Block[New Ethereum block] --> Prices[Read the pool prices]
+    Prices --> Gap{Gap of 1% or more?}
+    Gap -->|yes| Sim[Simulate buy and sell]
+    Prices --> DB[(PostgreSQL)]
+    Sim --> DB
+    DB --> Analysis[Python analysis]
 ```
-Démarrer le bot :
-```bash
-node src/index.js
+
+- **Prices:** Uniswap V2 and SushiSwap prices come from the pool reserves. Uniswap V3 prices come from `sqrtPriceX96`. All pools are read at the same block.
+- **Pairs:** USDC/WETH, USDC/WBTC and USDC/SHIB.
+- **Simulation:** the bot asks the exchange contracts what a 50 USDC round trip would return. The answer includes pool fees and price impact. The bot then subtracts an estimated gas cost.
+- **Slow endpoints:** a request without an answer is dropped after 5 seconds and tried again.
+- **One block at a time:** if new blocks arrive while the bot is working, it keeps only the latest one.
+
+| File | Role |
+|---|---|
+| `src/index.js` | Starts and stops the bot |
+| `src/bot.js` | Processes each block |
+| `src/fetchPrices.js`, `src/pricing.js` | Read pools and calculate prices |
+| `src/provider.js`, `src/retry.js` | Handle slow or late endpoints |
+| `src/simulate.js` | Simulates a round trip |
+| `src/execute.js` | Sends real trades, when enabled |
+| `db/schema.sql` | Database tables |
+| `analysis/analyze.py` | Summarises the saved data |
+
+## Settings
+
+| Variable | Default | Meaning |
+|---|---|---|
+| `RPC_URL` | Required | Ethereum mainnet endpoint |
+| `DATABASE_URL` | Empty | PostgreSQL connection |
+| `AMOUNT_USDC` | `50` | Trade size |
+| `MIN_SPREAD` | `0.01` | Gap that triggers a simulation (1%) |
+| `MIN_PROFIT_USDC` | `1` | Net profit required for a real trade |
+| `LIVE_TRADING` | `false` | Sends real trades when set to `true` |
+| `PRIVATE_KEY` | Empty | Wallet key, used only for real trades |
+
+## Real trades
+
+**Real trades can lose money. This code has never been used to trade with real funds.** The swaps were tested on a local copy of the blockchain.
+
+- **The two swaps are separate transactions.** If the second one fails, the wallet keeps the token it bought. The bot then turns real trades off.
+- **Transactions are public before they are confirmed.** Faster bots can see them and trade first.
+- **Each approval covers one trade.** The bot never requests an unlimited approval.
+
+Grouping both swaps in one smart contract would remove the first risk. This project does not include one.
+
+## Secrets
+
+An early version of this project committed its `.env` file, which contained an Infura API key and a local database address. No wallet key was exposed.
+
+I rewrote the Git history to remove the file. `.env` is now ignored, the bot needs no secret in simulation mode, and GitHub checks on every push that no `.env` file is in the history.
+
+## Tests
+
+```sh
+npm test
+cd analysis && python -m unittest
 ```
-Exemple d’opportunité détectée :
-```bash
-{
-  "Buy": "uniswap-v2",
-  "Sell": "uniswap-v3-3000",
-  "Pair": "USDC/SHIB",
-  "SpreadPct": 0.004149145936847805
-}
-```
-## Limites actuelles & pistes d’amélioration
 
-Ce projet est volontairement focalisé sur la logique de base de l’arbitrage (détection de spread, resimulation, exécution).  
-Plusieurs aspects importants du MEV en production ne sont **pas encore** implémentés :
-
-###  Utilisation d’un validateur / relay privé
-
-Actuellement, le bot envoie ses transactions via un RPC public :
-
-- les transactions sont visibles dans le **mempool public** ;
-- d’autres bots peuvent **front-run** ou **back-run** ces arbitrages ;
-- la stratégie peut se faire “voler” entre la détection et l’inclusion dans le bloc.
-
-Piste d’amélioration :
-
-- passer par un **relay / builder privé** ;
-- packager les transactions d’arbitrage dans un **bundle** protégé ;
-- éviter d’exposer les opportunités directement au mempool public.
-
-
-###  Prise en compte incomplète des frais de la blockchain
-
-Dans cette version, le bot se concentre sur :
-
-- le **spread entre prix d’achat et de vente** ;
-- la **quantité de tokens** entrée/sortie.
-
-Il ne calcule pas encore précisément :
-
-- le **coût total en gas** des deux swaps (buy + sell) ;
-- le coût d’éventuels transfers / approvals ;
-- l’impact de la congestion réseau sur les frais.
-
-On part implicitement du principe que :
-
-> **`amountIn` est suffisamment grand pour que le spread couvre largement les gas fees.**
-
-Pistes d’amélioration :
-
-- estimer le coût gas des transactions via `estimateGas` pour chaque étape ;
-- intégrer les gas fees dans la décision finale :  
-  `profit_net = montant_sortie - montant_entree - coûts_gas` ;
-- ignorer toute opportunité dont le profit net estimé est inférieur à un seuil donné.
-
-
-###  Autres améliorations possibles
-
-Quelques axes naturels d’extension :
-
-- ajouter d’autres DEX (Curve, Balancer, Maverick, etc.) ;
-- gérer les **routes multi-hop** (ex : USDC → WETH → TOKEN) plutôt que des paires simples ;
-- améliorer la gestion du slippage avec un modèle plus fin ;
-- brancher un système de **monitoring / dashboard** sur PostgreSQL ;
-
-
-En résumé : ce bot vise à fournir une **base propre et pédagogique** pour l’arbitrage on-chain.  
-La logique MEV “industrielle” peut être construite par-dessus cette architecture.
-
-## Avertissement
-
-Ce projet est un outil d'étude avancé dédié à la compréhension du MEV.
-L’auteur décline toute responsabilité quant aux pertes financières éventuelles.
+The database test needs `TEST_DATABASE_URL` and is skipped without it. GitHub runs all the tests on every push to `main`.

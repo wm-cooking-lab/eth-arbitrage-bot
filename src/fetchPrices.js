@@ -1,81 +1,68 @@
 import { ethers } from "ethers";
-import { provider } from "./config.js";
+import { DEXES, PAIRS, TOKENS } from "./config.js";
+import { priceFromReserves, priceFromSqrtX96 } from "./pricing.js";
+import { errorMessage, retryRead } from "./retry.js";
 
-const V2_FACTORY_ABI = ['function getPair(address,address) view returns (address)'];
-const V3_FACTORY_ABI = ['function getPool(address,address,uint24) view returns (address)'];
-
-const PAIR_ABI = [
-  'function token0() view returns (address)',
-  'function token1() view returns (address)',
-  'function getReserves() view returns (uint112 reserve0, uint112 reserve1, uint32 blockTimestampLast)',
+const FACTORY_ABI = [
+  "function getPair(address,address) view returns (address)",
+  "function getPool(address,address,uint24) view returns (address)",
+];
+const POOL_ABI = [
+  "function getReserves() view returns (uint112 reserve0, uint112 reserve1, uint32 blockTimestampLast)",
+  "function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16, uint16, uint16, uint8, bool)",
+  "function liquidity() view returns (uint128)",
 ];
 
-const V3_POOL_ABI = [
-  'function slot0() view returns (uint160 sqrtPriceX96, int24 tick, uint16, uint16, uint16, uint8, bool)',
-  'function token0() view returns (address)',
-  'function token1() view returns (address)',
-  'function liquidity() view returns (uint128)'
-];
+// A pool address never changes, so it is looked up only once
+const poolAddresses = new Map();
 
-export async function fetchSpotPriceV2(factoryAddress, base, quote,decBase, decQuote) {
-
-// Normalize all input addresses to checksum format
-  const f = ethers.getAddress(factoryAddress);
-
-  const factory = new ethers.Contract(f, V2_FACTORY_ABI, provider);
-  const pairAddress = await factory.getPair(base, quote);
-  if (!pairAddress || pairAddress === ethers.ZeroAddress) {
-    return null;
+async function getPoolAddress(provider, dexName, base, quote) {
+  const key = `${dexName}:${base}/${quote}`;
+  if (!poolAddresses.has(key)) {
+    const dex = DEXES[dexName];
+    const factory = new ethers.Contract(dex.factory, FACTORY_ABI, provider);
+    const pair = [TOKENS[base].address, TOKENS[quote].address];
+    poolAddresses.set(
+      key,
+      dex.proto === "v3" ? await factory.getPool(...pair, dex.fee) : await factory.getPair(...pair),
+    );
   }
-
-  const pair = new ethers.Contract(pairAddress, PAIR_ABI, provider);
-  const reserves = await (pair.getReserves());
-
-  if (reserves.reserve0 === 0n || reserves.reserve1 === 0n) return null;
-
-  let ResBase, ResQuote;
-// Uniswap V2/V3 (and most forks): token0 = min(addressA, addressB) by numeric address (uint160)
-  if (BigInt(base)<BigInt(quote))
-  {
-    ResBase = parseFloat(ethers.formatUnits(reserves.reserve0, decBase));
-    ResQuote = parseFloat(ethers.formatUnits(reserves.reserve1, decQuote));
-  }
-  else {
-    ResBase = parseFloat(ethers.formatUnits(reserves.reserve1, decBase));
-    ResQuote = parseFloat(ethers.formatUnits(reserves.reserve0, decQuote));
-  }
-  let price =  ResBase/ResQuote;
-  return price;
+  return poolAddresses.get(key);
 }
 
+export async function fetchPrice(provider, dexName, base, quote, blockTag) {
+  const address = await getPoolAddress(provider, dexName, base, quote);
+  if (address === ethers.ZeroAddress) return null;
 
-export async function fetchSpotPriceV3(factoryAddress, base, quote, decBase, decQuote, fee) {
+  const pool = new ethers.Contract(address, POOL_ABI, provider);
+  const b = TOKENS[base];
+  const q = TOKENS[quote];
+  // Uniswap sorts the two tokens of a pool by address
+  const baseIsToken0 = BigInt(b.address) < BigInt(q.address);
 
-  const f = ethers.getAddress(factoryAddress);
-
-  const factory = new ethers.Contract(f, V3_FACTORY_ABI, provider);
-  const poolAddress = await factory.getPool(base, quote, fee);
-  if (!poolAddress || poolAddress === ethers.ZeroAddress) {
-    return null;
+  if (DEXES[dexName].proto === "v3") {
+    const [slot0, liquidity] = await Promise.all([pool.slot0({ blockTag }), pool.liquidity({ blockTag })]);
+    if (liquidity === 0n) return null;
+    return priceFromSqrtX96(slot0.sqrtPriceX96, baseIsToken0, b.decimals, q.decimals);
   }
+  const { reserve0, reserve1 } = await pool.getReserves({ blockTag });
+  return baseIsToken0
+    ? priceFromReserves(reserve0, reserve1, b.decimals, q.decimals)
+    : priceFromReserves(reserve1, reserve0, b.decimals, q.decimals);
+}
 
-  const poolV3 = new ethers.Contract(poolAddress, V3_POOL_ABI, provider);
-  const [slot, liquidity] = await Promise.all([ poolV3.slot0(), poolV3.liquidity() ]);
-
-  if (liquidity === 0n) return null;
-
-  const sqrtX96 = slot.sqrtPriceX96; //BigInt
-  const Q192 = (1n << 192n); // 2^192
-
-  let num = sqrtX96 * sqrtX96; 
-  let den = Q192;
-  let price;
-
-  // token1/token0=(sqrt^2 / 2^192)
-  if (BigInt(base)>BigInt(quote)) { // Base = token 1
-    price = Number(num)/Number(den)*10**(decQuote-decBase) ;
-  } else {  //Base = token 0 
-    price = Number(den)/Number(num)*10**(decQuote-decBase);
-  }
-  return price;
+// Reads every pool at the same block. A pool that fails does not stop the others.
+export async function fetchAllPrices(provider, blockNumber) {
+  const requests = PAIRS.flatMap(([base, quote]) =>
+    Object.keys(DEXES).map(async (dex) => {
+      try {
+        const price = await retryRead(() => fetchPrice(provider, dex, base, quote, blockNumber));
+        return price === null ? null : { dex, base, quote, price, blockNumber };
+      } catch (err) {
+        console.error(`${base}/${quote} on ${dex}: ${errorMessage(err)}`);
+        return null;
+      }
+    }),
+  );
+  return (await Promise.all(requests)).filter(Boolean);
 }
