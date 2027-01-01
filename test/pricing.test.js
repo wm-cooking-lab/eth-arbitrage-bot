@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { findOpportunities, priceFromReserves, priceFromSqrtX96, withSlippage } from "../src/pricing.js";
+import { findOpportunities, priceFromReserves, priceFromSqrtX96, minBought, minReturned } from "../src/pricing.js";
 
 const near = (actual, expected) => assert.ok(Math.abs(actual / expected - 1) < 1e-9, `${actual} != ${expected}`);
 const row = (dex, price, quote = "WETH") => ({ dex, base: "USDC", quote, price });
@@ -40,5 +40,6 @@ test("ignores small gaps and never mixes pairs", () => {
 });
 
 test("slippage lowers the minimum amount without losing precision", () => {
-  assert.equal(withSlippage(10n ** 30n, 30), 997n * 10n ** 27n);
+  assert.equal(minBought(10n ** 30n), 997n * 10n ** 27n);
+  assert.equal(minReturned(10n ** 30n), 994n * 10n ** 27n);
 });

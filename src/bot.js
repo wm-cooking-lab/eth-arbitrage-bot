@@ -83,8 +83,9 @@ export function createBot({
       }
     }
 
-    const best = results.sort((a, b) => b.netProfit - a.netProfit)[0];
-    if (live && best && best.netProfit > 0 && best.netProfit >= settings.minProfitUsdc) {
+    // The worst accepted result must still be a profit, not only the expected one
+    const best = results.sort((a, b) => b.worstProfit - a.worstProfit)[0];
+    if (live && best && best.worstProfit > 0 && best.worstProfit >= settings.minProfitUsdc) {
       try {
         const out = await execute(signer, best);
         console.log(`  Trade done: received ${ethers.formatUnits(out, 6)} USDC`);

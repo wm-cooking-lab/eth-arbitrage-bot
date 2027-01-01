@@ -1,5 +1,6 @@
 import { ethers } from "ethers";
 import { DEXES, QUOTER_V3, TOKENS } from "./config.js";
+import { minReturned } from "./pricing.js";
 
 const ROUTER_V2_ABI = ["function getAmountsOut(uint256,address[]) view returns (uint256[])"];
 const QUOTER_V3_ABI = [
@@ -24,12 +25,13 @@ export async function quoteSwap(provider, dexName, tokenIn, tokenOut, amountIn, 
 // include the pool fees and the price impact.
 export async function simulateRoundTrip(opp, { provider, amountIn, gasPrice, ethPrice, blockTag, quote = quoteSwap }) {
   const bought = await quote(provider, opp.buy, opp.base, opp.quote, amountIn, blockTag);
-  if (bought === 0n) return { ...opp, amountIn, bought, amountOut: 0n, gasCost: 0, netProfit: -toUsdc(amountIn) };
-  const amountOut = await quote(provider, opp.sell, opp.quote, opp.base, bought, blockTag);
+  const amountOut = bought === 0n ? 0n : await quote(provider, opp.sell, opp.quote, opp.base, bought, blockTag);
 
   const gasCost = Number(ethers.formatEther(GAS_UNITS * gasPrice)) * ethPrice;
   const netProfit = toUsdc(amountOut - amountIn) - gasCost;
-  return { ...opp, amountIn, bought, amountOut, gasCost, netProfit };
+  // What remains if the prices move as far as a real trade accepts
+  const worstProfit = toUsdc(minReturned(amountOut) - amountIn) - gasCost;
+  return { ...opp, amountIn, bought, amountOut, gasCost, netProfit, worstProfit };
 }
 
 export function toUsdc(amount) {

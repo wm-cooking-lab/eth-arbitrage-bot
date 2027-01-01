@@ -1,6 +1,6 @@
 import { ethers } from "ethers";
 import { DEXES, TOKENS } from "./config.js";
-import { withSlippage } from "./pricing.js";
+import { minBought, minReturned } from "./pricing.js";
 
 const ERC20_ABI = [
   "function balanceOf(address) view returns (uint256)",
@@ -14,7 +14,6 @@ const ROUTER_V3_ABI = [
   "function exactInputSingle(tuple(address tokenIn,address tokenOut,uint24 fee,address recipient,uint256 deadline,uint256 amountIn,uint256 amountOutMinimum,uint160 sqrtPriceLimitX96)) payable returns (uint256)",
 ];
 
-const SLIPPAGE_BPS = 30; // 0.3%
 const DEADLINE_SECONDS = 60;
 const TX_TIMEOUT_MS = 120_000;
 
@@ -58,6 +57,6 @@ async function swap(signer, dexName, tokenIn, tokenOut, amountIn, minOut) {
 // keeps the token bought by the first one.
 export async function executeRoundTrip(signer, trade) {
   const { base, quote, buy, sell, amountIn, bought, amountOut } = trade;
-  const received = await swap(signer, buy, base, quote, amountIn, withSlippage(bought, SLIPPAGE_BPS));
-  return swap(signer, sell, quote, base, received, withSlippage(amountOut, 2 * SLIPPAGE_BPS));
+  const received = await swap(signer, buy, base, quote, amountIn, minBought(bought));
+  return swap(signer, sell, quote, base, received, minReturned(amountOut));
 }

@@ -11,14 +11,14 @@ const prices = [
 ];
 const provider = { getFeeData: async () => ({ gasPrice: 1_000_000_000n }) };
 
-function setup({ live, netProfit = 5, execute = async () => 55_000_000n, ...options }) {
+function setup({ live, netProfit = 5, worstProfit = netProfit, execute = async () => 55_000_000n, ...options }) {
   const executed = mock.fn(execute);
   const bot = createBot({
     settings: { live, minSpread: 0.01, minProfitUsdc: 1, amountIn: 50_000_000n },
     provider,
     signer: {},
     fetchPrices: async () => prices,
-    simulate: async (opp) => ({ ...opp, netProfit }),
+    simulate: async (opp) => ({ ...opp, netProfit, worstProfit }),
     execute: executed,
     ...options,
   });
@@ -39,6 +39,12 @@ test("live mode sends a profitable trade", async () => {
 
 test("live mode skips a trade below the minimum profit", async () => {
   const { bot, executed } = setup({ live: true, netProfit: 0.99 });
+  await bot.processBlock(1);
+  assert.equal(executed.mock.callCount(), 0);
+});
+
+test("live mode skips a trade that could end in a loss", async () => {
+  const { bot, executed } = setup({ live: true, netProfit: 5, worstProfit: -55 });
   await bot.processBlock(1);
   assert.equal(executed.mock.callCount(), 0);
 });
@@ -72,6 +78,16 @@ test("the net profit includes the gas cost", async () => {
   );
   assert.ok(Math.abs(sim.gasCost - 0.8) < 1e-9);
   assert.ok(Math.abs(sim.netProfit - 0.2) < 1e-9);
+});
+
+test("the worst case uses the smallest amount a trade accepts", async () => {
+  const quotes = [10n ** 18n, 10_009_000_000n];
+  const sim = await simulateRoundTrip(
+    { base: "USDC", quote: "WETH", buy: "a", sell: "b" },
+    { amountIn: 10_000_000_000n, gasPrice: 0n, ethPrice: 2000, quote: async () => quotes.shift() },
+  );
+  assert.ok(Math.abs(sim.netProfit - 9) < 1e-9);
+  assert.ok(Math.abs(sim.worstProfit - -51.054) < 1e-9);
 });
 
 test("blocks never overlap and only the latest waiting block is kept", async () => {

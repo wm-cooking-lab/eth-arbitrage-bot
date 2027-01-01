@@ -31,6 +31,11 @@ export function findOpportunities(rows, minSpread) {
   return found;
 }
 
-export function withSlippage(amount, bps) {
+function withSlippage(amount, bps) {
   return (amount * BigInt(10_000 - bps)) / 10_000n;
 }
+
+// Smallest amounts a real trade accepts: 0.3% below the simulation for the
+// purchase, 0.6% for the sale, which also suffers from a bad purchase.
+export const minBought = (bought) => withSlippage(bought, 30);
+export const minReturned = (amountOut) => withSlippage(amountOut, 60);

@@ -55,7 +55,7 @@ export function loadSettings(env = process.env) {
     rpcUrl: env.RPC_URL,
     databaseUrl: env.DATABASE_URL || null,
     amountIn: ethers.parseUnits(amountUsdc.toFixed(6), TOKENS.USDC.decimals),
-    minSpread: readNumber(env, "MIN_SPREAD", 0.01),
+    minSpread: readNumber(env, "MIN_SPREAD", 0.001),
     minProfitUsdc: readNumber(env, "MIN_PROFIT_USDC", 1),
     live,
     privateKey: live ? env.PRIVATE_KEY : null,

@@ -16,7 +16,9 @@ A price difference is not a profit. Three things can cancel it out:
 - **Network fees:** Ethereum charges for every transaction.
 - **Your own trade:** buying pushes the price up and selling pushes it down. The less money an exchange holds for a token, the stronger this effect.
 
-The bot takes all three into account before it calls a price difference an opportunity.
+The simulation takes all three into account.
+
+For example, an earlier version of this bot found a 0.41% difference on SHIB between Uniswap V2 and Uniswap V3. It looked like a profit, but these two pools charge 0.6% in total. The trade would have lost money.
 
 ## How it works
 
@@ -24,7 +26,7 @@ Ethereum records transactions in blocks, about every 12 seconds. At each new blo
 
 1. reads the prices of three tokens in USDC, a cryptocurrency worth about one dollar: WETH, WBTC and SHIB;
 2. compares the prices between the exchanges;
-3. if the difference is 1% or more, simulates buying on one exchange and selling on the other;
+3. if the difference is 0.1% or more, simulates buying on one exchange and selling on the other;
 4. subtracts the fees and shows what would be left.
 
 The bot can save the prices and simulations in a PostgreSQL database. A Python script then summarises them.
@@ -32,7 +34,7 @@ The bot can save the prices and simulations in a PostgreSQL database. A Python s
 ```mermaid
 flowchart TD
     Block[New Ethereum block] --> Prices[Read the prices]
-    Prices --> Gap{Difference of 1% or more?}
+    Prices --> Gap{Difference of 0.1% or more?}
     Gap -->|yes| Sim[Simulate buy and sell]
     Prices --> DB[(PostgreSQL)]
     Sim --> DB
@@ -94,8 +96,8 @@ DATABASE_URL=postgresql://user:password@localhost:5432/arbitrage python analysis
 | `RPC_URL` | Required | Ethereum mainnet endpoint |
 | `DATABASE_URL` | Empty | PostgreSQL connection |
 | `AMOUNT_USDC` | `50` | Trade size |
-| `MIN_SPREAD` | `0.01` | Gap that triggers a simulation (1%) |
-| `MIN_PROFIT_USDC` | `1` | Net profit required for a real trade |
+| `MIN_SPREAD` | `0.001` | Gap that triggers a simulation (0.1%) |
+| `MIN_PROFIT_USDC` | `1` | Smallest profit accepted for a real trade, even if prices move slightly |
 | `LIVE_TRADING` | `false` | Sends real trades when set to `true` |
 | `PRIVATE_KEY` | Empty | Wallet key, used only for real trades |
 
@@ -103,11 +105,12 @@ DATABASE_URL=postgresql://user:password@localhost:5432/arbitrage python analysis
 
 **Real trades can lose money. This code has never been used to trade with real funds.** The swaps were tested on a local copy of the blockchain.
 
+- **A trade must stay profitable in the worst accepted case.** Prices can move between the simulation and the trade. The bot allows a small change, and only trades if the result would still be a profit at the estimated network fee.
 - **The two swaps are separate transactions.** If the second one fails, the wallet keeps the token it bought. The bot then turns real trades off.
 - **Transactions are public before they are confirmed.** Faster bots can see them and trade first.
 - **Each approval covers one trade.** The bot never requests an unlimited approval.
 
-Grouping both swaps in one smart contract would remove the first risk. This project does not include one.
+Grouping both swaps in one smart contract would remove the risk of being left with the token. This project does not include one.
 
 ## Secrets
 
