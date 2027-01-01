@@ -2,23 +2,51 @@
 
 [![CI](https://github.com/wm-cooking-lab/eth-arbitrage-bot/actions/workflows/ci.yml/badge.svg)](https://github.com/wm-cooking-lab/eth-arbitrage-bot/actions/workflows/ci.yml)
 
-This bot reads token prices from Uniswap and SushiSwap at each Ethereum block and looks for price gaps. When it finds one, it simulates the full trade to check whether the gap is worth anything.
+The same crypto token can have a different price on two exchanges at the same moment. In theory, you could buy it where it is cheap, sell it where it is expensive and keep the difference. This is called **arbitrage**.
 
-It runs in **simulation mode by default**: it needs no wallet and sends no transaction. Prices and simulations can be saved to PostgreSQL and summarised with a Python script.
+This bot looks for these price differences on Ethereum and checks whether they would really make money. It compares two exchanges, Uniswap and SushiSwap.
 
-## What the data shows
+By default, the bot only simulates trades. You can run it without a wallet and without spending anything.
 
-I ran the bot in simulation mode on 120 Ethereum blocks, on the night of 31 December 2026. Trades were set to 50 USDC.
+## Why simulate?
 
-| Pair | Median gap | Largest gap | Blocks where the gap exceeded the pool fees |
-|---|---|---|---|
-| USDC/WETH | 0.21% | 0.31% | 0% |
-| USDC/WBTC | 0.30% | 0.30% | 0% |
-| USDC/SHIB | 37.58% | 37.58% | 100% |
+A price difference is not a profit. Three things can cancel it out:
 
-**The SHIB gap looks huge, but it is a false signal.** The pools hold less than 50 USDC each, so the trade moves the price against itself. Every simulation lost almost the full 50 USDC.
+- **Exchange fees:** you pay them on the purchase and again on the sale.
+- **Network fees:** Ethereum charges for every transaction.
+- **Your own trade:** buying pushes the price up and selling pushes it down. The less money an exchange holds for a token, the stronger this effect.
 
-This is a sample of about 25 minutes. It shows why a displayed price is not enough, not that profitable gaps never happen.
+The bot takes all three into account before it calls a price difference an opportunity.
+
+## How it works
+
+Ethereum records transactions in blocks, about every 12 seconds. At each new block, the bot:
+
+1. reads the prices of three tokens in USDC, a cryptocurrency worth about one dollar: WETH, WBTC and SHIB;
+2. compares the prices between the exchanges;
+3. if the difference is 1% or more, simulates buying on one exchange and selling on the other;
+4. subtracts the fees and shows what would be left.
+
+The bot can save the prices and simulations in a PostgreSQL database. A Python script then summarises them.
+
+```mermaid
+flowchart TD
+    Block[New Ethereum block] --> Prices[Read the prices]
+    Prices --> Gap{Difference of 1% or more?}
+    Gap -->|yes| Sim[Simulate buy and sell]
+    Prices --> DB[(PostgreSQL)]
+    Sim --> DB
+    DB --> Analysis[Python analysis]
+```
+
+## What I found
+
+I let the bot run for about 25 minutes, with simulated trades of 50 USDC. It found no profitable trade.
+
+- **WETH and WBTC:** the prices were almost the same on every exchange, with differences of about 0.2% to 0.3%. The exchange fees cost more than that.
+- **SHIB:** the price difference was about 38%, which looks like a great deal. But the exchanges compared held very little money for this token. In the simulation, buying and selling back lost almost all of the 50 USDC.
+
+The SHIB case shows why the bot simulates the trade instead of trusting the displayed price. A 25-minute test is too short to say that profitable trades never happen.
 
 ## Quick start
 
@@ -50,21 +78,10 @@ pip install -r analysis/requirements.txt
 DATABASE_URL=postgresql://user:password@localhost:5432/arbitrage python analysis/analyze.py
 ```
 
-## How it works
-
-```mermaid
-flowchart TD
-    Block[New Ethereum block] --> Prices[Read the pool prices]
-    Prices --> Gap{Gap of 1% or more?}
-    Gap -->|yes| Sim[Simulate buy and sell]
-    Prices --> DB[(PostgreSQL)]
-    Sim --> DB
-    DB --> Analysis[Python analysis]
-```
+## Technical details
 
 - **Prices:** Uniswap V2 and SushiSwap prices come from the pool reserves. Uniswap V3 prices come from `sqrtPriceX96`. All pools are read at the same block.
-- **Pairs:** USDC/WETH, USDC/WBTC and USDC/SHIB.
-- **Simulation:** the bot asks the exchange contracts what a 50 USDC round trip would return. The answer includes pool fees and price impact. The bot then subtracts an estimated gas cost.
+- **Simulation:** the bot asks the exchange contracts what each swap would return, then subtracts an estimated gas cost.
 - **Slow endpoints:** a request without an answer is dropped after 5 seconds and tried again.
 - **One block at a time:** if new blocks arrive while the bot is working, it keeps only the latest one.
 
