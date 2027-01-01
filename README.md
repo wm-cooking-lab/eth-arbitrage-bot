@@ -39,15 +39,6 @@ flowchart TD
     DB --> Analysis[Python analysis]
 ```
 
-## What I found
-
-I let the bot run for about 25 minutes, with simulated trades of 50 USDC. It found no profitable trade.
-
-- **WETH and WBTC:** the prices were almost the same on every exchange, with differences of about 0.2% to 0.3%. The exchange fees cost more than that.
-- **SHIB:** the price difference was about 38%, which looks like a great deal. But the exchanges compared held very little money for this token. In the simulation, buying and selling back lost almost all of the 50 USDC.
-
-The SHIB case shows why the bot simulates the trade instead of trusting the displayed price. A 25-minute test is too short to say that profitable trades never happen.
-
 ## Quick start
 
 You need Node.js 20 or later.
